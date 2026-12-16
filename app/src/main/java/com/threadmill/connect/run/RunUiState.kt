@@ -11,6 +11,10 @@ enum class RunPhase {
     Paused,
     Reconnecting,
     Finished,
+    ;
+
+    val active: Boolean
+        get() = this != Idle && this != Finished
 }
 
 data class RunUiState(
@@ -35,10 +39,13 @@ data class RunUiState(
     val intervals: List<IntervalPlan> = emptyList(),
     val savedRunId: String? = null,
 ) {
+    val profileProgress: Float?
+        get() {
+            val total = intervals.sumOf { it.durationMs }
+            if (total <= 0L) return null
+            return ((total - totalRemainingMs) / total.toFloat()).coerceIn(0f, 1f)
+        }
+
     val active: Boolean
-        get() = phase == RunPhase.Preparing ||
-            phase == RunPhase.Countdown ||
-            phase == RunPhase.Running ||
-            phase == RunPhase.Paused ||
-            phase == RunPhase.Reconnecting
+        get() = phase.active
 }

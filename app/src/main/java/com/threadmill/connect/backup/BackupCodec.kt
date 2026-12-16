@@ -1,10 +1,11 @@
 package com.threadmill.connect.backup
 
+import com.threadmill.connect.model.RunOutcome
+import com.threadmill.connect.model.Stage
+import com.threadmill.connect.model.isValidInterval
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import com.threadmill.connect.model.RunOutcome
-import com.threadmill.connect.model.Stage
 
 @Serializable
 data class BackupFile(
@@ -83,12 +84,34 @@ object BackupCodec {
         if (file.version != 1) {
             throw IllegalArgumentException("This backup is from a newer version of the app.")
         }
+        val workoutIds = mutableSetOf<String>()
+        val intervalIds = mutableSetOf<String>()
+        val runIds = mutableSetOf<String>()
         file.workouts.forEach { workout ->
-            workout.intervals.forEach { Stage.valueOf(it.stage) }
+            require(workout.id.isNotBlank() && workoutIds.add(workout.id)) { "Invalid or duplicate workout ID." }
+            require(workout.intervals.isNotEmpty()) { "A workout needs at least one interval." }
+            require(workout.intervals.sumOf { it.durationSec.toLong() } <= Int.MAX_VALUE) { "Workout is too long." }
+            workout.intervals.forEach { interval ->
+                require(interval.id.isNotBlank() && intervalIds.add(interval.id)) { "Invalid or duplicate interval ID." }
+                Stage.valueOf(interval.stage)
+                require(isValidInterval(interval.durationSec, interval.speedKmh)) { "Invalid interval time or speed." }
+            }
         }
         file.runs.forEach { run ->
+            require(run.id.isNotBlank() && runIds.add(run.id)) { "Invalid or duplicate run ID." }
             RunOutcome.valueOf(run.outcome)
-            run.intervals.forEach { Stage.valueOf(it.stage) }
+            require(
+                run.durationSec >= 0 && run.distanceMeters >= 0 && run.averageSpeedKmh >= 0 &&
+                    run.maxSpeedKmh >= 0 && (run.energyKcal ?: 0) >= 0
+            ) { "Invalid run measurements." }
+            run.intervals.forEach { interval ->
+                Stage.valueOf(interval.stage)
+                require(
+                    interval.plannedDurationSec > 0 && interval.plannedSpeedKmh >= 0 &&
+                        interval.actualDurationSec >= 0 && interval.distanceMeters >= 0
+                ) { "Invalid run interval." }
+            }
+            require(run.samples.all { it.offsetSec >= 0 && it.speedKmh >= 0 }) { "Invalid speed sample." }
         }
         return file
     }

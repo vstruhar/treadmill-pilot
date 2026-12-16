@@ -56,8 +56,11 @@ class WorkoutsViewModel(app: Application) : AndroidViewModel(app) {
     private val repository: AppRepository = (app as TreadmillApp).repository
     val workouts = repository.observeWorkouts().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun delete(id: String) {
-        viewModelScope.launch { repository.deleteWorkout(id) }
+    fun delete(id: String, onDone: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteWorkout(id)
+            onDone()
+        }
     }
 }
 
@@ -183,9 +186,8 @@ fun WorkoutDetailScreen(
             text = { Text("Runs you already finished stay in History.") },
             confirmButton = {
                 Button(onClick = {
-                    model.delete(workoutId)
                     confirmDelete = false
-                    nav.popBackStack()
+                    model.delete(workoutId) { nav.popBackStack() }
                 }) { Text("Delete") }
             },
             dismissButton = {

@@ -73,10 +73,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { treadmill.settings.setAccent(name) }
     }
 
-    fun remember(device: SeenDevice) {
+    fun remember(device: SeenDevice, onDone: () -> Unit) {
         viewModelScope.launch {
             treadmill.settings.rememberTreadmill(device.address, device.label)
-            notice = "Saved ${device.label}."
+            onDone()
         }
     }
 
@@ -193,8 +193,7 @@ fun TreadmillPickerScreen(nav: NavHostController, model: SettingsViewModel = vie
             item { Text("Likely treadmills", color = Accent, fontWeight = FontWeight.SemiBold) }
             items(likely, key = { it.address }) { device ->
                 DeviceRow(device, device.address == settings.treadmillAddress) {
-                    model.remember(device)
-                    nav.popBackStack()
+                    model.remember(device) { nav.popBackStack() }
                 }
             }
         }
@@ -202,8 +201,7 @@ fun TreadmillPickerScreen(nav: NavHostController, model: SettingsViewModel = vie
             item { Text(if (likely.isEmpty()) "Nearby devices" else "Other devices", color = Accent, fontWeight = FontWeight.SemiBold) }
             items(others, key = { it.address }) { device ->
                 DeviceRow(device, device.address == settings.treadmillAddress) {
-                    model.remember(device)
-                    nav.popBackStack()
+                    model.remember(device) { nav.popBackStack() }
                 }
             }
         }

@@ -88,7 +88,7 @@ object FtmsParser {
             minKmh = u16(value, 0) / 100.0,
             maxKmh = u16(value, 2) / 100.0,
             stepKmh = u16(value, 4) / 100.0,
-        )
+        ).takeIf { it.minKmh <= it.maxKmh }
     }
 
     fun parseInclineRange(value: ByteArray): InclineRange? {

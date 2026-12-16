@@ -22,134 +22,132 @@ data class RunDraft(
 )
 
 /**
- * Turns treadmill notifications into a Run. Distance prefers the treadmill's
- * own counter. When that never arrives, distance is integrated from speed.
+ * Use speed until the first distance counter reading, then accumulate counter
+ * increments. All timestamps are active run time, excluding countdown and pauses.
  */
 class RunRecorder(
     private val workoutId: String?,
     private val workoutName: String,
-    intervals: List<IntervalPlan>,
+    private val intervals: List<IntervalPlan>,
 ) {
-    private val rows = intervals.map {
-        Row(
-            stage = it.stage,
-            plannedDurationSec = (it.durationMs / 1000L).toInt(),
-            plannedSpeedKmh = it.speedKmh,
-        )
-    }.toMutableList()
-    private val samples = mutableListOf<SpeedSample>()
-    private var originDistance: Int? = null
-    private var lastDistance: Int? = null
-    private var originCalories: Int? = null
-    private var lastCalories: Int? = null
-    private var integratedMeters = 0.0
-    private var lastSpeed: Double? = null
-    private var lastIntegratedAt: Long? = null
-    private var maxSpeed = 0.0
-    private var sampleSum = 0.0
-    private var sampleCount = 0
-    private var lastSampleSec = -1
+    private val startsMs = LongArray(intervals.size)
+    private val meters = DoubleArray(intervals.size)
     private var openIndex = 0
-    private var openElapsedMs = 0L
-    private var openDistance = 0.0
+    private val samples = mutableListOf<SpeedSample>()
+    private var lastDistance: Int? = null
+    private var lastDistanceAt = 0L
+    private var lastCalories: Int? = null
+    var energyKcal: Int? = null
+        private set
+    private var lastSpeed: Double? = null
+    private var lastSpeedAt = 0L
+    private var maxSpeed = 0.0
 
     fun mark(elapsedMs: Long, intervalIndex: Int) {
-        if (intervalIndex == openIndex) return
-        close(openIndex, elapsedMs)
-        openIndex = intervalIndex.coerceIn(0, rows.lastIndex)
-        openElapsedMs = elapsedMs
-        openDistance = distanceMeters()
+        if (intervalIndex <= openIndex || intervalIndex !in intervals.indices) return
+        for (index in openIndex + 1..intervalIndex) startsMs[index] = elapsedMs
+        openIndex = intervalIndex
     }
 
-    fun onMetrics(metrics: LiveMetrics, elapsedMs: Long, intervalIndex: Int) {
+    fun onMetrics(metrics: LiveMetrics, elapsedMs: Long, intervalIndex: Int = openIndex) {
         mark(elapsedMs, intervalIndex)
-        if (metrics.distanceMeters != null) {
-            if (originDistance == null) {
-                originDistance = metrics.distanceMeters
-                openDistance = 0.0
+        if (metrics.speedKmh != null || metrics.distanceMeters != null) integrateSpeed(elapsedMs)
+        metrics.distanceMeters?.let { reading ->
+            lastDistance?.let { previous ->
+                // A lower reading starts a new counter, e.g. after reconnecting.
+                if (reading > previous) addDistance((reading - previous).toDouble(), lastDistanceAt, elapsedMs)
             }
-            lastDistance = metrics.distanceMeters
+            lastDistance = reading
+            lastDistanceAt = elapsedMs
         }
-        if (metrics.calories != null) {
-            if (originCalories == null) originCalories = metrics.calories
-            lastCalories = metrics.calories
+        metrics.calories?.let { reading ->
+            val delta = (reading - (lastCalories ?: reading)).coerceAtLeast(0)
+            energyKcal = (energyKcal ?: 0) + delta
+            lastCalories = reading
         }
-        val speed = metrics.speedKmh
-        if (speed != null) {
-            val previousAt = lastIntegratedAt
-            val previousSpeed = lastSpeed
-            if (previousAt != null && previousSpeed != null) {
-                val dt = (elapsedMs - previousAt) / 1000.0
-                if (dt in 0.0..5.0) integratedMeters += previousSpeed / 3.6 * dt
-            }
+        metrics.speedKmh?.let { speed ->
             lastSpeed = speed
-            lastIntegratedAt = elapsedMs
-            if (speed > maxSpeed) maxSpeed = speed
+            lastSpeedAt = elapsedMs
+            maxSpeed = maxOf(maxSpeed, speed)
             val second = (elapsedMs / 1000L).toInt()
-            if (second > lastSampleSec) {
-                lastSampleSec = second
-                samples += SpeedSample(second, speed)
-                sampleSum += speed
-                sampleCount += 1
-            }
+            if (samples.lastOrNull()?.offsetSec != second) samples += SpeedSample(second, speed)
         }
     }
 
-    fun distanceMeters(): Double {
-        val origin = originDistance
-        val last = lastDistance
-        if (origin != null && last != null && last >= origin) return (last - origin).toDouble()
-        return integratedMeters
+    fun pause(elapsedMs: Long) {
+        integrateSpeed(elapsedMs)
+        lastSpeed = null
+        // The treadmill may continue counting while the app clock is frozen.
+        // Rebase on the next reading, keeping everything accumulated so far.
+        lastDistance = null
+        lastCalories = null
     }
+
+    // Keep baselines current without recording samples or motion outside active time.
+    fun onInactiveMetrics(metrics: LiveMetrics, elapsedMs: Long) {
+        metrics.distanceMeters?.let {
+            lastDistance = it
+            lastDistanceAt = elapsedMs
+        }
+        metrics.calories?.let { lastCalories = it }
+    }
+
+    private fun integrateSpeed(elapsedMs: Long) {
+        if (lastDistance != null) return
+        val speed = lastSpeed ?: return
+        val deltaMs = elapsedMs - lastSpeedAt
+        // Avoid extrapolating a stale speed over a long gap in notifications.
+        if (deltaMs in 1..5_000L) addDistance(speed * deltaMs / 3600.0, lastSpeedAt, elapsedMs)
+        lastSpeedAt = elapsedMs
+    }
+
+    private fun addDistance(distance: Double, fromMs: Long, toMs: Long) {
+        if (toMs <= fromMs) {
+            meters[openIndex] += distance
+            return
+        }
+        // Split a reading spanning multiple intervals in proportion to their active time.
+        var end = toMs
+        for (index in openIndex downTo 0) {
+            val start = maxOf(fromMs, startsMs[index])
+            meters[index] += distance * (end - start) / (toMs - fromMs)
+            if (start == fromMs) break
+            end = start
+        }
+    }
+
+    fun distanceMeters(): Double = meters.sum()
 
     fun snapshot(startedAt: Long, endedAt: Long, elapsedMs: Long, outcome: RunOutcome): RunDraft {
-        close(openIndex, elapsedMs)
+        integrateSpeed(elapsedMs)
         val distance = distanceMeters()
-        val durationSec = (elapsedMs / 1000L).toInt()
-        val average = when {
-            durationSec > 0 && distance > 0.0 -> distance / durationSec * 3.6
-            sampleCount > 0 -> sampleSum / sampleCount
-            else -> 0.0
-        }
-        val energy = originCalories?.let { origin -> lastCalories?.let { (it - origin).coerceAtLeast(0) } }
         return RunDraft(
             workoutId = workoutId,
             workoutName = workoutName,
             startedAt = startedAt,
             endedAt = endedAt,
             outcome = outcome,
-            durationSec = durationSec,
+            durationSec = (elapsedMs / 1000L).toInt(),
             distanceMeters = distance,
-            averageSpeedKmh = average,
+            averageSpeedKmh = if (elapsedMs > 0) distance * 3600.0 / elapsedMs else 0.0,
             maxSpeedKmh = maxSpeed,
-            energyKcal = energy,
-            intervals = rows.map {
+            energyKcal = energyKcal,
+            intervals = intervals.mapIndexed { index, plan ->
+                val endMs = when {
+                    index < openIndex -> startsMs[index + 1]
+                    index == openIndex -> elapsedMs
+                    else -> 0L
+                }
                 RunIntervalStats(
-                    stage = it.stage,
-                    plannedDurationSec = it.plannedDurationSec,
-                    plannedSpeedKmh = it.plannedSpeedKmh,
-                    actualDurationSec = it.actualDurationSec,
-                    distanceMeters = it.distanceMeters,
+                    stage = plan.stage,
+                    plannedDurationSec = (plan.durationMs / 1000L).toInt(),
+                    plannedSpeedKmh = plan.speedKmh,
+                    // Truncate cumulative times so fractional seconds carry across boundaries.
+                    actualDurationSec = (endMs / 1000L - startsMs[index] / 1000L).toInt(),
+                    distanceMeters = meters[index],
                 )
             },
             samples = samples.toList(),
         )
     }
-
-    private fun close(index: Int, elapsedMs: Long) {
-        if (index !in rows.indices) return
-        val row = rows[index]
-        rows[index] = row.copy(
-            actualDurationSec = ((elapsedMs - openElapsedMs) / 1000L).toInt().coerceAtLeast(0),
-            distanceMeters = (distanceMeters() - openDistance).coerceAtLeast(0.0),
-        )
-    }
-
-    private data class Row(
-        val stage: com.threadmill.connect.model.Stage,
-        val plannedDurationSec: Int,
-        val plannedSpeedKmh: Double,
-        val actualDurationSec: Int = 0,
-        val distanceMeters: Double = 0.0,
-    )
 }

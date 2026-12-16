@@ -6,6 +6,11 @@ import org.junit.Test
 
 class FtmsParserTest {
     @Test
+    fun invalidSpeedBoundsCannotReachTheEditorOrCommandEncoder() {
+        assertNull(FtmsParser.parseSpeedRange(byteArrayOf(100, 0, 50, 0, 10, 0)))
+    }
+
+    @Test
     fun parsesInstantaneousSpeedInHundredthsOfAKilometer() {
         val metrics = FtmsParser.parseTreadmill(byteArrayOf(0x00, 0x00, 0xE8.toByte(), 0x03))
         assertEquals(10.0, metrics!!.speedKmh!!, 0.001)

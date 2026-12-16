@@ -6,19 +6,18 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.threadmill.connect.MainActivity
 import com.threadmill.connect.R
-import java.util.Locale
+import com.threadmill.connect.ui.formatRemaining
+import com.threadmill.connect.ui.formatSpeed
 
 object RunNotification {
     const val ID = 42
     private const val CHANNEL = "runs"
 
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(CHANNEL, "Runs", NotificationManager.IMPORTANCE_LOW)
         channel.setSound(null, null)
@@ -61,13 +60,8 @@ object RunNotification {
             RunPhase.Preparing -> "Connecting"
             else -> state.stage?.label ?: "Run"
         }
-        val speed = "%.1f km/h".format(Locale.US, state.liveSpeedKmh ?: state.targetSpeedKmh)
-        val left = clock(state.totalRemainingMs)
+        val speed = formatSpeed(state.liveSpeedKmh ?: state.targetSpeedKmh)
+        val left = formatRemaining(state.totalRemainingMs)
         return "$stage · $speed · $left left"
-    }
-
-    private fun clock(ms: Long): String {
-        val total = (ms / 1000L).coerceAtLeast(0L)
-        return "%d:%02d".format(total / 60, total % 60)
     }
 }

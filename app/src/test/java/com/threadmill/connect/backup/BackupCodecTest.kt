@@ -6,6 +6,51 @@ import org.junit.Test
 
 class BackupCodecTest {
     @Test
+    fun rejectsWorkoutsThatCannotBeRunOrWouldOverflowTheClock() {
+        val interval = BackupInterval("i1", "Training", 60, 5.0)
+        val workout = BackupWorkout("w1", "Test", 0, 0, listOf(interval))
+        listOf(
+            emptyList(),
+            listOf(interval.copy(durationSec = 0)),
+            listOf(interval.copy(durationSec = -60)),
+            listOf(interval.copy(speedKmh = -1.0)),
+            listOf(interval, interval.copy(id = "i2", durationSec = Int.MAX_VALUE)),
+        ).forEach { intervals ->
+            val file = BackupFile(workouts = listOf(workout.copy(intervals = intervals)))
+            assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(BackupCodec.encode(file)) }
+        }
+    }
+
+    @Test
+    fun rejectsInvalidRunMeasurements() {
+        val run = sampleRun("r1")
+        listOf(
+            run.copy(distanceMeters = -10.0),
+            run.copy(durationSec = -1),
+            run.copy(energyKcal = -1),
+            run.copy(samples = listOf(BackupSample(-1, 2.0))),
+            run.copy(intervals = listOf(BackupRunInterval("Training", 60, 5.0, -1, 0.0))),
+        ).forEach { invalid ->
+            val file = BackupFile(runs = listOf(invalid))
+            assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(BackupCodec.encode(file)) }
+        }
+    }
+
+    @Test
+    fun rejectsConflictingIdsBeforeTheyCanReplaceIntervalsOrDuplicateRunDetails() {
+        val interval = BackupInterval("i1", "Recover", 60, 4.0)
+        val workout = BackupWorkout("w1", "Test", 0, 0, listOf(interval))
+        val run = sampleRun("r1")
+        listOf(
+            BackupFile(workouts = listOf(workout, workout.copy(id = "w2"))),
+            BackupFile(workouts = listOf(workout, workout.copy(intervals = listOf(interval.copy(id = "i2"))))),
+            BackupFile(runs = listOf(run, run)),
+        ).forEach { file ->
+            assertThrows(IllegalArgumentException::class.java) { BackupCodec.decode(BackupCodec.encode(file)) }
+        }
+    }
+
+    @Test
     fun roundTripsABackup() {
         val file = BackupFile(
             workouts = listOf(

@@ -12,8 +12,10 @@ import com.threadmill.connect.ble.SpeedRange
 import com.threadmill.connect.ble.TreadmillLink
 import com.threadmill.connect.data.AppRepository
 import com.threadmill.connect.data.SettingsStore
+import com.threadmill.connect.model.IntervalPlan
 import com.threadmill.connect.model.RunOutcome
 import com.threadmill.connect.model.Workout
+import com.threadmill.connect.model.isValidInterval
 import com.threadmill.connect.model.toPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,10 +36,12 @@ class RunController(
 ) : RunLinkListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
+    private val serviceIntent = Intent(app, RunForegroundService::class.java)
     private val _ui = MutableStateFlow(RunUiState())
     val ui: StateFlow<RunUiState> = _ui.asStateFlow()
 
     private var workout: Workout? = null
+    private var plans = emptyList<IntervalPlan>()
     private var engine: RunEngine? = null
     private var recorder: RunRecorder? = null
     private var targetAddress: String? = null
@@ -49,7 +53,7 @@ class RunController(
     private var savedRunId: String? = null
     private var serviceRunning = false
     private var startedAt = 0L
-    private var runElapsedMs = 0L
+    private val runElapsedMs: Long get() = engine?.elapsedMs ?: 0L
     private var lastTick = 0L
     private var speedRange: SpeedRange? = null
     private var liveSpeed: Double? = null
@@ -66,12 +70,20 @@ class RunController(
 
     fun start(workout: Workout) {
         if (_ui.value.active) return
+        if (workout.intervals.isEmpty() || workout.intervals.any { !isValidInterval(it.durationSec, it.speedKmh) }) {
+            message = "Check the intervals before starting this workout."
+            phase = RunPhase.Idle
+            publish()
+            return
+        }
+        reset(workout)
+        val preparingRecorder = recorder
         phase = RunPhase.Preparing
-        this.workout = workout
         publish()
         scope.launch {
             val remembered = settings.settings.first()
-            val address = remembered?.treadmillAddress
+            if (phase != RunPhase.Preparing || recorder !== preparingRecorder) return@launch
+            val address = remembered.treadmillAddress
             if (address.isNullOrBlank()) {
                 message = "Choose your treadmill in Settings first."
                 phase = RunPhase.Idle
@@ -84,12 +96,7 @@ class RunController(
                 publish()
                 return@launch
             }
-            reset(workout)
-            phase = RunPhase.Preparing
             targetAddress = address
-            phase = RunPhase.Preparing
-            message = null
-            publish()
             startService()
             if (link.isReady && link.connectedAddress == address) onReady() else link.connect(address, remembered.treadmillName)
         }
@@ -97,12 +104,22 @@ class RunController(
 
     fun skip() {
         val engine = engine ?: return
-        dispatch(engine.skip())
+        val before = engine.state
+        if (!advanceTime()) return
+        // A tick may already have crossed the boundary seen when Skip was tapped.
+        val sameInterval = when (before) {
+            is EngineState.Countdown -> engine.state is EngineState.Countdown
+            is EngineState.Active -> before.index == currentIndex()
+            else -> false
+        }
+        if (sameInterval) dispatch(engine.skip())
         afterEngineChange()
     }
 
     fun pause() {
         val engine = engine ?: return
+        if (!advanceTime(interrupting = true)) return
+        recorder?.pause(runElapsedMs)
         dispatch(engine.pause())
         syncPhase()
         stopTicking()
@@ -118,8 +135,16 @@ class RunController(
     }
 
     fun stop() {
-        val engine = engine ?: return
         if (phase == RunPhase.Idle || phase == RunPhase.Finished) return
+        if (phase == RunPhase.Preparing) {
+            phase = RunPhase.Idle
+            targetAddress = null
+            stopService()
+            publish()
+            return
+        }
+        val engine = engine ?: return
+        if (!advanceTime(interrupting = true)) return
         dispatch(engine.stop())
         finish(RunOutcome.Stopped)
     }
@@ -132,17 +157,12 @@ class RunController(
     fun onServiceDestroyed() {
         serviceRunning = false
         if (saved || phase == RunPhase.Idle || phase == RunPhase.Finished) return
-        if (phase == RunPhase.Preparing) {
-            phase = RunPhase.Idle
-            message = "The run stopped."
-            publish()
-            return
-        }
-        engine?.let { dispatch(it.stop()) }
-        finish(RunOutcome.Stopped, stopTheService = false)
+        if (phase == RunPhase.Preparing) message = "The run stopped."
+        stop()
     }
 
     override fun onReady() {
+        if (targetAddress == null || link.connectedAddress != targetAddress) return
         speedRange = link.state.value.metrics.speedRange ?: speedRange
         if (!link.state.value.hasControlPoint) {
             failControl("This treadmill does not accept speed commands.")
@@ -168,6 +188,8 @@ class RunController(
                 publish()
             }
             RunPhase.Countdown, RunPhase.Running, RunPhase.Paused -> {
+                if (!advanceTime(interrupting = true)) return
+                recorder?.pause(runElapsedMs)
                 engine?.let { dispatch(it.linkLost()) }
                 phase = RunPhase.Reconnecting
                 message = failure ?: "Connection lost"
@@ -206,53 +228,52 @@ class RunController(
     }
 
     override fun onMachineEvent(event: FtmsControl.MachineEvent) {
-        val engine = engine ?: return
-        if (!phase.active()) return
+        if (!phase.active) return
         when (event) {
-            is FtmsControl.MachineEvent.TargetSpeedChanged -> dispatch(engine.remoteSpeed(event.kmh))
-            is FtmsControl.MachineEvent.StoppedOrPaused -> if (event.paused) {
-                dispatch(engine.treadmillPaused())
-                syncPhase()
-                stopTicking()
+            is FtmsControl.MachineEvent.TargetSpeedChanged -> {
+                val engine = engine ?: return
+                dispatch(engine.remoteSpeed(event.kmh))
                 publish()
+            }
+            is FtmsControl.MachineEvent.StoppedOrPaused -> if (event.paused) {
+                if (phase == RunPhase.Running || phase == RunPhase.Countdown) pause()
             } else {
-                dispatch(engine.stop())
-                finish(RunOutcome.Stopped)
+                stop()
             }
             FtmsControl.MachineEvent.SafetyStop -> {
                 message = "Stopped by the safety key."
-                dispatch(engine.stop())
-                finish(RunOutcome.Stopped)
+                stop()
             }
             FtmsControl.MachineEvent.StartedOrResumed -> if (phase == RunPhase.Paused) {
-                dispatch(engine.resume())
-                syncPhase()
-                startTickingIfNeeded()
-                publish()
+                resume()
             }
         }
     }
 
     override fun onMetrics(metrics: LiveMetrics) {
+        if (!phase.active || targetAddress == null || link.state.value.address != targetAddress) return
         liveSpeed = metrics.speedKmh ?: liveSpeed
         heartRate = metrics.heartRate ?: heartRate
         if (metrics.speedRange != null) speedRange = metrics.speedRange
-        val recorder = recorder ?: return
-        if (phase.active() || phase == RunPhase.Finished) {
-            recorder.onMetrics(metrics, runElapsedMs, currentIndex())
+        if (!advanceTime(metrics = metrics)) return
+        if (phase != RunPhase.Running) {
+            recorder?.onInactiveMetrics(metrics, runElapsedMs)
         }
-        if (phase.active()) publish()
+        publish()
     }
 
     private fun reset(workout: Workout) {
         this.workout = workout
-        engine = RunEngine(workout.intervals.map { it.toPlan() })
-        recorder = RunRecorder(workout.id, workout.name, workout.intervals.map { it.toPlan() })
+        plans = workout.intervals.map { it.toPlan() }
+        recorder = RunRecorder(workout.id, workout.name, plans)
+        engine = null
+        message = null
+        targetAddress = null
+        speedRange = null
         controlled = false
         saved = false
         savedRunId = null
         startedAt = 0L
-        runElapsedMs = 0L
         liveSpeed = null
         heartRate = null
         controlQueue.clear()
@@ -263,7 +284,11 @@ class RunController(
     }
 
     private fun beginCountdown() {
-        val engine = engine ?: return
+        val recorder = recorder ?: return
+        // Use the machine's bounds for cues and the live profile. History retains the original plan.
+        plans = plans.map { it.copy(speedKmh = FtmsControl.targetSpeedKmh(it.speedKmh, speedRange)) }
+        val engine = RunEngine(plans, recorder::mark)
+        this.engine = engine
         startedAt = System.currentTimeMillis()
         dispatch(engine.start())
         phase = RunPhase.Countdown
@@ -273,6 +298,7 @@ class RunController(
 
     private fun restoreLink() {
         val engine = engine ?: return
+        message = null
         dispatch(engine.linkRestored())
         syncPhase()
         startTickingIfNeeded()
@@ -298,7 +324,6 @@ class RunController(
             finish(state.outcome)
             return
         }
-        recorder?.mark(runElapsedMs, currentIndex())
         syncPhase()
         startTickingIfNeeded()
         publish()
@@ -306,6 +331,10 @@ class RunController(
 
     private fun enqueue(payload: ByteArray) {
         val opcode = payload.firstOpcode()
+        if (opcode == FtmsControl.STOP_OR_PAUSE) controlQueue.clear()
+        if (opcode == FtmsControl.SET_TARGET_SPEED) {
+            controlQueue.removeIf { it.firstOpcode() == FtmsControl.SET_TARGET_SPEED }
+        }
         val requestQueued = inflight?.opcode == FtmsControl.REQUEST_CONTROL ||
             controlQueue.any { it.firstOpcode() == FtmsControl.REQUEST_CONTROL }
         if (!controlled && opcode != FtmsControl.REQUEST_CONTROL && !requestQueued) {
@@ -408,28 +437,39 @@ class RunController(
         handler.removeCallbacks(tick)
     }
 
+    // Settle time at the event, including the fraction since the last display tick.
+    // A pause, stop or lost link supersedes any speed change due in that fraction.
+    private fun advanceTime(interrupting: Boolean = false, metrics: LiveMetrics? = null): Boolean {
+        if (phase != RunPhase.Countdown && phase != RunPhase.Running) return true
+        val engine = engine ?: return false
+        val now = SystemClock.elapsedRealtime()
+        val commands = engine.tick(now - lastTick)
+        lastTick = now
+        val state = engine.state
+        // A reading can itself advance the clock to the finish. Include it before saving.
+        if (metrics != null && state !is EngineState.Countdown) {
+            recorder?.onMetrics(metrics, engine.elapsedMs)
+        }
+        if (state is EngineState.Finished) {
+            dispatch(commands)
+            finish(state.outcome)
+            return false
+        }
+        if (!interrupting) dispatch(commands)
+        syncPhase()
+        return true
+    }
+
     private val tick = object : Runnable {
         override fun run() {
-            val engine = engine ?: return
             if (phase != RunPhase.Countdown && phase != RunPhase.Running) return
-            val now = SystemClock.elapsedRealtime()
-            val delta = (now - lastTick).coerceAtLeast(0L)
-            lastTick = now
-            if (phase == RunPhase.Running) runElapsedMs += delta
-            if (delta > 0L) dispatch(engine.tick(delta))
-            val state = engine.state
-            if (state is EngineState.Finished) {
-                finish(state.outcome)
-                return
-            }
-            recorder?.mark(runElapsedMs, currentIndex())
-            syncPhase()
+            if (!advanceTime()) return
             publish()
             handler.postDelayed(this, TICK_MS)
         }
     }
 
-    private fun finish(outcome: RunOutcome, stopTheService: Boolean = true) {
+    private fun finish(outcome: RunOutcome) {
         if (saved) return
         saved = true
         stopTicking()
@@ -443,18 +483,22 @@ class RunController(
         phase = RunPhase.Finished
         publish()
         if (draft == null) {
-            if (stopTheService) stopService()
+            stopService()
             return
         }
+        val finishedEngine = engine
         scope.launch {
-            savedRunId = try {
+            val id = try {
                 repository.saveRun(draft)
             } catch (_: Exception) {
+                if (engine !== finishedEngine) return@launch
                 message = "Could not save the run."
                 null
             }
+            if (engine !== finishedEngine) return@launch
+            savedRunId = id
             publish()
-            if (stopTheService) stopService()
+            stopService()
         }
     }
 
@@ -471,23 +515,20 @@ class RunController(
     private fun currentIndex(): Int = when (val state = engine?.state) {
         is EngineState.Active -> state.index
         is EngineState.Paused -> state.index
+        is EngineState.Finished -> if (state.outcome == RunOutcome.Completed) plans.lastIndex else _ui.value.index
         else -> 0
     }
 
     private fun publish() {
         val workout = workout
-        val plans = workout?.intervals?.map { it.toPlan() }.orEmpty()
         val state = engine?.state
-        val index = when (state) {
-            is EngineState.Active -> state.index
-            is EngineState.Paused -> state.index
-            else -> 0
-        }.coerceIn(0, (plans.size - 1).coerceAtLeast(0))
+        val index = currentIndex()
         val current = plans.getOrNull(index)
-        val next = plans.getOrNull(index + 1)
+        val next = if (state is EngineState.Finished) null else plans.getOrNull(index + 1)
         val intervalRemaining = when (state) {
             is EngineState.Active -> state.remainingMs
             is EngineState.Paused -> if (state.countingDown) current?.durationMs ?: 0L else state.remainingMs
+            is EngineState.Finished -> 0L
             else -> current?.durationMs ?: 0L
         }
         val countdown = when (state) {
@@ -495,13 +536,8 @@ class RunController(
             is EngineState.Paused -> if (state.countingDown) state.remainingMs else 0L
             else -> 0L
         }
-        val tail = plans.drop(index + 1).sumOf { it.durationMs }
-        val totalRemaining = when (state) {
-            is EngineState.Active -> state.remainingMs + tail
-            is EngineState.Paused -> if (state.countingDown) plans.sumOf { it.durationMs } else state.remainingMs + tail
-            is EngineState.Countdown -> plans.sumOf { it.durationMs }
-            is EngineState.Finished -> 0L
-            else -> plans.sumOf { it.durationMs }
+        val totalRemaining = if (state is EngineState.Finished) 0L else {
+            intervalRemaining + (index + 1 until plans.size).sumOf { plans[it].durationMs }
         }
         _ui.value = RunUiState(
             phase = phase,
@@ -515,38 +551,29 @@ class RunController(
             totalRemainingMs = totalRemaining,
             elapsedMs = runElapsedMs,
             countdownMs = countdown,
-            targetSpeedKmh = current?.speedKmh ?: 0.0,
+            targetSpeedKmh = engine?.overrideKmh ?: current?.speedKmh ?: 0.0,
             liveSpeedKmh = liveSpeed,
             heartRate = heartRate,
             nextStage = next?.stage,
             nextSpeedKmh = next?.speedKmh,
             distanceMeters = recorder?.distanceMeters() ?: 0.0,
-            energyKcal = null,
+            energyKcal = recorder?.energyKcal,
             intervals = plans,
             savedRunId = savedRunId,
         )
-        if (serviceRunning) {
-            RunNotification.update(app, RunNotification.line(_ui.value))
-        }
     }
 
     private fun startService() {
         if (serviceRunning) return
         serviceRunning = true
-        androidx.core.content.ContextCompat.startForegroundService(app, Intent(app, RunForegroundService::class.java))
+        androidx.core.content.ContextCompat.startForegroundService(app, serviceIntent)
     }
 
     private fun stopService() {
         if (!serviceRunning) return
         serviceRunning = false
-        app.stopService(Intent(app, RunForegroundService::class.java))
+        app.stopService(serviceIntent)
     }
-
-    private fun RunPhase.active(): Boolean = this == RunPhase.Preparing ||
-        this == RunPhase.Countdown ||
-        this == RunPhase.Running ||
-        this == RunPhase.Paused ||
-        this == RunPhase.Reconnecting
 
     private class Inflight(
         val opcode: Int,

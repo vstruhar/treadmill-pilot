@@ -10,15 +10,20 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-fun formatClock(ms: Long): String {
-    val total = (ms / 1000L).coerceAtLeast(0L)
+fun formatClock(ms: Long): String = clockSeconds(ms.coerceAtLeast(0L) / 1000L)
+
+fun formatRemaining(ms: Long): String = clockSeconds(if (ms > 0) (ms - 1) / 1000L + 1 else 0L)
+
+private fun clockSeconds(total: Long): String {
     val hours = total / 3600
     val minutes = (total % 3600) / 60
     val seconds = total % 60
     return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
 }
 
-fun formatDuration(seconds: Int): String = formatClock(seconds * 1000L)
+fun formatDuration(seconds: Int): String = formatDuration(seconds.toLong())
+
+fun formatDuration(seconds: Long): String = clockSeconds(seconds.coerceAtLeast(0L))
 
 fun formatSpeed(kmh: Double): String = "%.1f km/h".format(Locale.US, kmh)
 

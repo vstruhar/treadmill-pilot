@@ -30,7 +30,8 @@ interface WorkoutDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: WorkoutEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // A restored interval ID must never replace an interval in a different workout.
+    @Insert
     suspend fun insertIntervals(entities: List<IntervalEntity>)
 
     @Query("DELETE FROM intervals WHERE workoutId = :workoutId")
@@ -42,9 +43,8 @@ interface WorkoutDao {
 
 @Dao
 interface RunDao {
-    @Transaction
     @Query("SELECT * FROM runs ORDER BY startedAt DESC")
-    fun observeAll(): Flow<List<RunWithDetails>>
+    fun observeAll(): Flow<List<RunEntity>>
 
     @Transaction
     @Query("SELECT * FROM runs WHERE id = :id")

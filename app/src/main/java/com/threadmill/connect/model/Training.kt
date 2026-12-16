@@ -38,6 +38,10 @@ data class WorkoutInterval(
     val speedKmh: Double,
 )
 
+// FTMS targets are unsigned 16-bit values in hundredths of a km/h.
+fun isValidInterval(durationSec: Int, speedKmh: Double): Boolean =
+    durationSec > 0 && speedKmh in 0.0..(0xFFFF / 100.0)
+
 data class Workout(
     val id: String,
     val name: String,
@@ -101,8 +105,14 @@ data class RunDetail(
 
 data class Totals(
     val runs: Int,
-    val durationSec: Int,
+    val durationSec: Long,
     val distanceMeters: Double,
+)
+
+fun List<RunSummary>.totals() = Totals(
+    runs = size,
+    durationSec = sumOf { it.durationSec.toLong() },
+    distanceMeters = sumOf { it.distanceMeters },
 )
 
 data class WeekDistance(

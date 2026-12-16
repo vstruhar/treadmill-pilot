@@ -32,23 +32,26 @@ sealed interface EngineCommand {
  * An Interval of at least 10 s announces the next one when 10 s remain. A shorter
  * previous Interval announces the new one when the new one starts.
  */
-class RunEngine(private val intervals: List<IntervalPlan>) {
+class RunEngine(
+    private val intervals: List<IntervalPlan>,
+    private val onIntervalStart: (elapsedMs: Long, index: Int) -> Unit = { _, _ -> },
+) {
     init {
         require(intervals.isNotEmpty()) { "A workout needs an interval." }
+        require(intervals.all { it.durationMs > 0 }) { "Intervals need a positive duration." }
     }
 
     var state: EngineState = EngineState.Idle
         private set
+    var elapsedMs: Long = 0L
+        private set
 
     private var announcedIndex = -1
-    private var speedHeld = false
-    private var heldKmh: Double? = null
+    var overrideKmh: Double? = null
+        private set
 
     fun start(): List<EngineCommand> {
         if (state !is EngineState.Idle) return emptyList()
-        announcedIndex = -1
-        speedHeld = false
-        heldKmh = null
         state = EngineState.Countdown(COUNTDOWN_MS)
         return listOf(
             EngineCommand.StartBelt,
@@ -61,8 +64,7 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
         if (deltaMs <= 0L) return emptyList()
         var left = deltaMs
         val commands = mutableListOf<EngineCommand>()
-        var guard = 0
-        while (left > 0L && guard++ < intervals.size + 4) {
+        while (left > 0L) {
             when (val current = state) {
                 is EngineState.Countdown -> {
                     val step = minOf(left, current.remainingMs)
@@ -70,16 +72,23 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
                     if (current.remainingMs > 2_000L && after <= 2_000L) commands += EngineCommand.Announce("2")
                     if (current.remainingMs > 1_000L && after <= 1_000L) commands += EngineCommand.Announce("1")
                     left -= step
-                    if (after == 0L) commands += beginInterval(0, Speech.None, startBelt = false)
+                    if (after == 0L) commands += beginInterval(0, Speech.None)
                     else state = EngineState.Countdown(after)
                 }
                 is EngineState.Active -> {
                     val step = minOf(left, current.remainingMs)
+                    elapsedMs += step
                     val after = current.remainingMs - step
-                    commands += cues(current.index, current.remainingMs, after)
                     left -= step
-                    if (after == 0L) commands += advance(current.index)
-                    else state = current.copy(remainingMs = after)
+                    if (after == 0L) {
+                        // A late tick can cross several intervals. Record each boundary
+                        // but never replay commands for an interval that's already over.
+                        commands.clear()
+                        commands += advance(current.index)
+                    } else {
+                        commands += cues(current.index, current.remainingMs, after)
+                        state = current.copy(remainingMs = after)
+                    }
                 }
                 else -> return commands
             }
@@ -88,9 +97,9 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
     }
 
     fun skip(): List<EngineCommand> = when (val current = state) {
-        is EngineState.Countdown -> beginInterval(0, Speech.None, startBelt = true)
+        is EngineState.Countdown -> beginInterval(0, Speech.None)
         is EngineState.Active -> if (current.index + 1 >= intervals.size) finish(RunOutcome.Completed) else {
-            beginInterval(current.index + 1, Speech.Short, startBelt = false)
+            beginInterval(current.index + 1, Speech.Short)
         }
         else -> emptyList()
     }
@@ -126,15 +135,7 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
             state = current.copy(user = false)
             return emptyList()
         }
-        speedHeld = false
-        heldKmh = null
-        return if (current.countingDown) {
-            state = EngineState.Countdown(current.remainingMs)
-            listOf(EngineCommand.StartBelt, EngineCommand.SetSpeed(intervals.first().speedKmh))
-        } else {
-            state = EngineState.Active(current.index, current.remainingMs)
-            listOf(EngineCommand.StartBelt, EngineCommand.SetSpeed(intervals[current.index].speedKmh))
-        }
+        return resumeFrom(current)
     }
 
     fun linkLost(): List<EngineCommand> {
@@ -168,26 +169,23 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
             state = current.copy(link = false)
             return emptyList()
         }
+        return resumeFrom(current)
+    }
+
+    private fun resumeFrom(current: EngineState.Paused): List<EngineCommand> {
         return if (current.countingDown) {
             state = EngineState.Countdown(current.remainingMs)
             listOf(EngineCommand.StartBelt, EngineCommand.SetSpeed(intervals.first().speedKmh))
         } else {
             state = EngineState.Active(current.index, current.remainingMs)
-            listOf(EngineCommand.StartBelt, EngineCommand.SetSpeed(runningSpeed(current.index)))
+            listOf(EngineCommand.StartBelt, EngineCommand.SetSpeed(overrideKmh ?: intervals[current.index].speedKmh))
         }
     }
 
     fun remoteSpeed(kmh: Double): List<EngineCommand> {
         when (val current = state) {
-            is EngineState.Active -> {
-                speedHeld = true
-                heldKmh = kmh
-                state = current
-            }
-            is EngineState.Paused -> if (!current.countingDown) {
-                speedHeld = true
-                heldKmh = kmh
-            }
+            is EngineState.Active -> overrideKmh = kmh
+            is EngineState.Paused -> if (!current.countingDown) overrideKmh = kmh
             else -> Unit
         }
         return emptyList()
@@ -198,22 +196,16 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
         else -> finish(RunOutcome.Stopped)
     }
 
-    fun treadmillPaused(): List<EngineCommand> = when (state) {
-        is EngineState.Active, is EngineState.Countdown -> pause()
-        else -> emptyList()
-    }
-
     private fun advance(index: Int): List<EngineCommand> {
         val next = index + 1
         return if (next >= intervals.size) finish(RunOutcome.Completed) else {
-            beginInterval(next, Speech.Auto, startBelt = false)
+            beginInterval(next, Speech.Auto)
         }
     }
 
     private fun finish(outcome: RunOutcome): List<EngineCommand> {
         state = EngineState.Finished(outcome)
-        speedHeld = false
-        heldKmh = null
+        overrideKmh = null
         return if (outcome == RunOutcome.Completed) {
             listOf(EngineCommand.Announce("Workout complete"), EngineCommand.StopBelt)
         } else {
@@ -221,10 +213,10 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
         }
     }
 
-    private fun beginInterval(index: Int, speech: Speech, startBelt: Boolean): List<EngineCommand> {
+    private fun beginInterval(index: Int, speech: Speech): List<EngineCommand> {
+        onIntervalStart(elapsedMs, index)
         val interval = intervals[index]
-        speedHeld = false
-        heldKmh = null
+        overrideKmh = null
         val commands = mutableListOf<EngineCommand>()
         val announce = when (speech) {
             Speech.Short -> true
@@ -235,11 +227,10 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
             commands += EngineCommand.Announce(if (speech == Speech.Short) shortLine(interval) else nextLine(interval))
             announcedIndex = index
         }
-        if (startBelt) commands += EngineCommand.StartBelt
         commands += EngineCommand.SetSpeed(interval.speedKmh)
         state = EngineState.Active(index, interval.durationMs)
         val next = intervals.getOrNull(index + 1)
-        if (next != null && interval.durationMs >= LEAD_MS && interval.durationMs <= LEAD_MS && announcedIndex != index + 1) {
+        if (next != null && interval.durationMs == LEAD_MS && announcedIndex != index + 1) {
             commands += EngineCommand.Announce(nextLine(next))
             announcedIndex = index + 1
         }
@@ -259,8 +250,6 @@ class RunEngine(private val intervals: List<IntervalPlan>) {
         }
         return commands
     }
-
-    private fun runningSpeed(index: Int): Double = if (speedHeld) heldKmh ?: intervals[index].speedKmh else intervals[index].speedKmh
 
     private enum class Speech { None, Auto, Short }
 

@@ -15,7 +15,6 @@ import com.threadmill.connect.model.RunOutcome
 import com.threadmill.connect.model.RunSummary
 import com.threadmill.connect.model.SpeedSample
 import com.threadmill.connect.model.Stage
-import com.threadmill.connect.model.Totals
 import com.threadmill.connect.model.Workout
 import com.threadmill.connect.model.WorkoutInterval
 import com.threadmill.connect.model.defaultWorkout
@@ -35,25 +34,17 @@ class AppRepository(private val database: AppDatabase) {
     fun observeRuns(): Flow<List<RunSummary>> = runs.observeAll().map { rows ->
         rows.map { row ->
             RunSummary(
-                id = row.run.id,
-                workoutName = row.run.workoutName,
-                startedAt = row.run.startedAt,
-                outcome = RunOutcome.valueOf(row.run.outcome),
-                durationSec = row.run.durationSec,
-                distanceMeters = row.run.distanceMeters,
+                id = row.id,
+                workoutName = row.workoutName,
+                startedAt = row.startedAt,
+                outcome = RunOutcome.valueOf(row.outcome),
+                durationSec = row.durationSec,
+                distanceMeters = row.distanceMeters,
             )
         }
     }
 
     fun observeRun(id: String): Flow<RunDetail?> = runs.observe(id).map { it?.toDetail() }
-
-    fun observeTotals(): Flow<Totals> = observeRuns().map { rows ->
-        Totals(
-            runs = rows.size,
-            durationSec = rows.sumOf { it.durationSec },
-            distanceMeters = rows.sumOf { it.distanceMeters },
-        )
-    }
 
     suspend fun ensureSeed() {
         if (workouts.count() == 0) saveWorkout(defaultWorkout())
@@ -187,35 +178,32 @@ class AppRepository(private val database: AppDatabase) {
         },
     )
 
-    suspend fun restore(file: BackupFile): RestoreCounts {
+    suspend fun restore(file: BackupFile): RestoreCounts = database.withTransaction {
         val fresh = file.excluding(workouts.ids().toSet(), runs.ids().toSet())
-        database.withTransaction {
-            fresh.workouts.forEach { workout ->
-                workouts.insert(
-                    WorkoutEntity(
-                        id = workout.id,
-                        name = workout.name,
-                        createdAt = workout.createdAt,
-                        updatedAt = workout.updatedAt,
-                    ),
-                )
-                workouts.deleteIntervals(workout.id)
-                workouts.insertIntervals(
-                    workout.intervals.mapIndexed { index, interval ->
-                        IntervalEntity(
-                            id = interval.id,
-                            workoutId = workout.id,
-                            position = index,
-                            stage = interval.stage,
-                            durationSec = interval.durationSec,
-                            speedKmh = interval.speedKmh,
-                        )
-                    },
-                )
-            }
-            fresh.runs.forEach { run -> insertRun(run) }
+        fresh.workouts.forEach { workout ->
+            workouts.insert(
+                WorkoutEntity(
+                    id = workout.id,
+                    name = workout.name,
+                    createdAt = workout.createdAt,
+                    updatedAt = workout.updatedAt,
+                ),
+            )
+            workouts.insertIntervals(
+                workout.intervals.mapIndexed { index, interval ->
+                    IntervalEntity(
+                        id = interval.id,
+                        workoutId = workout.id,
+                        position = index,
+                        stage = interval.stage,
+                        durationSec = interval.durationSec,
+                        speedKmh = interval.speedKmh,
+                    )
+                },
+            )
         }
-        return RestoreCounts(fresh.workouts.size, fresh.runs.size)
+        fresh.runs.forEach { run -> insertRun(run) }
+        RestoreCounts(fresh.workouts.size, fresh.runs.size)
     }
 
     private suspend fun insertRun(run: BackupRun) {

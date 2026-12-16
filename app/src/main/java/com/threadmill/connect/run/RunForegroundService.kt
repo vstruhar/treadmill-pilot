@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class RunForegroundService : Service() {
@@ -33,8 +35,8 @@ class RunForegroundService : Service() {
         }
         val controller = (application as TreadmillApp).runController
         scope.launch {
-            controller.ui.collect { state ->
-                RunNotification.update(this@RunForegroundService, RunNotification.line(state))
+            controller.ui.map(RunNotification::line).distinctUntilChanged().collect { line ->
+                RunNotification.update(this@RunForegroundService, line)
             }
         }
     }

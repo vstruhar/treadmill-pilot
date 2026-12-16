@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.BluetoothStatusCodes
 import android.os.Build
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
@@ -90,7 +91,8 @@ class BleClient(
     }
 
     private fun startScanInternal() {
-        if (link != Link.Idle) return
+        // A completed run can leave the previous treadmill connected.
+        if (link != Link.Idle && link != Link.Ready) return
         val adapter = adapter()
         if (adapter == null || !adapter.isEnabled) {
             listener.onBluetoothOff()
@@ -130,6 +132,7 @@ class BleClient(
         val adapter = adapter()
         if (adapter == null || !adapter.isEnabled) {
             listener.onBluetoothOff()
+            listener.onLinkEnded("Turn Bluetooth on to connect to the treadmill.")
             return
         }
         stopScanInternal(announce = false)
@@ -286,7 +289,7 @@ class BleClient(
         if (!gatt.setCharacteristicNotification(op.characteristic, true)) return false
         val descriptor = op.characteristic.getDescriptor(GattUuids.clientConfig) ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeDescriptor(descriptor, op.value) == BluetoothGatt.GATT_SUCCESS
+            gatt.writeDescriptor(descriptor, op.value) == BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             descriptor.value = op.value
@@ -303,7 +306,7 @@ class BleClient(
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeCharacteristic(op.characteristic, op.value, type) == BluetoothGatt.GATT_SUCCESS
+            gatt.writeCharacteristic(op.characteristic, op.value, type) == BluetoothStatusCodes.SUCCESS
         } else {
             @Suppress("DEPRECATION")
             op.characteristic.writeType = type
@@ -389,7 +392,7 @@ class BleClient(
         @SuppressLint("MissingPermission")
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
             handler.post {
-                if (this@BleClient.gatt != gatt && this@BleClient.gatt != null) return@post
+                if (this@BleClient.gatt != gatt) return@post
                 when (newState) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -425,12 +428,12 @@ class BleClient(
         }
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
-            handler.post { beginDiscovery() }
+            handler.post { if (this@BleClient.gatt == gatt) beginDiscovery() }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             handler.post {
-                if (link == Link.Idle) return@post
+                if (this@BleClient.gatt != gatt || link != Link.Discovering) return@post
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     endLink("Could not read the treadmill services.")
                     return@post
@@ -449,7 +452,7 @@ class BleClient(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: byteArrayOf()
-            deliverRead(characteristic, value, status)
+            deliverRead(gatt, characteristic, value, status)
         }
 
         override fun onCharacteristicRead(
@@ -458,13 +461,13 @@ class BleClient(
             value: ByteArray,
             status: Int,
         ) {
-            deliverRead(characteristic, value, status)
+            deliverRead(gatt, characteristic, value, status)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             val generation = activeGeneration
             handler.post {
-                if (link == Link.Ready && generation == activeGeneration) complete(generation)
+                if (this@BleClient.gatt == gatt && link == Link.Ready && generation == activeGeneration) complete(generation)
             }
         }
 
@@ -476,7 +479,7 @@ class BleClient(
             val generation = activeGeneration
             val wasControl = characteristic.uuid == GattUuids.controlPoint
             handler.post {
-                if (link != Link.Ready || generation != activeGeneration) return@post
+                if (this@BleClient.gatt != gatt || link != Link.Ready || generation != activeGeneration) return@post
                 if (wasControl) listener.onControlWriteFinished(status == BluetoothGatt.GATT_SUCCESS)
                 complete(generation)
             }
@@ -488,7 +491,7 @@ class BleClient(
             @Suppress("DEPRECATION")
             val value = characteristic.value ?: return
             handler.post {
-                if (link == Link.Ready) handleNotification(characteristic, value)
+                if (this@BleClient.gatt == gatt && link == Link.Ready) handleNotification(characteristic, value)
             }
         }
 
@@ -498,19 +501,20 @@ class BleClient(
             value: ByteArray,
         ) {
             handler.post {
-                if (link == Link.Ready) handleNotification(characteristic, value)
+                if (this@BleClient.gatt == gatt && link == Link.Ready) handleNotification(characteristic, value)
             }
         }
     }
 
     private fun deliverRead(
+        gatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         value: ByteArray,
         status: Int,
     ) {
         val generation = activeGeneration
         handler.post {
-            if (link != Link.Ready || generation != activeGeneration) return@post
+            if (this.gatt != gatt || link != Link.Ready || generation != activeGeneration) return@post
             if (status == BluetoothGatt.GATT_SUCCESS) applyRead(characteristic, value)
             complete(generation)
         }

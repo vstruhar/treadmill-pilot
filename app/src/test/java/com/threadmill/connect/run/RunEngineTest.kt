@@ -9,6 +9,73 @@ import org.junit.Test
 
 class RunEngineTest {
     @Test
+    fun aDelayedTickOnlySendsTheSpeedOfTheStillActiveInterval() {
+        val engine = running(plan(5_000, 5.0), plan(5_000, 8.0), plan(5_000, 4.0))
+        assertEquals(4.0, engine.tick(10_100).speed(), 0.001)
+        val finished = running(plan(5_000, 5.0), plan(5_000, 8.0)).tick(11_000)
+        assertTrue(finished.none { it is EngineCommand.SetSpeed })
+        assertTrue(finished.last() is EngineCommand.StopBelt)
+    }
+
+    @Test
+    fun linkLossDuringAUserPauseKeepsTheRunPaused() {
+        val engine = running(plan(10_000, 5.0))
+        engine.tick(1_200)
+        engine.pause()
+        engine.linkLost()
+        engine.tick(5_000)
+        assertTrue(engine.linkRestored().isEmpty())
+        assertTrue(engine.state is EngineState.Paused)
+        assertEquals(1_200L, engine.elapsedMs)
+        engine.resume()
+        assertEquals(EngineState.Active(0, 8_800), engine.state)
+    }
+
+    @Test
+    fun lateTicksCountOnlyActiveTimeAndMarkEachBoundaryExactly() {
+        val plans = listOf(plan(5_000, 6.0), plan(5_000, 4.0), plan(5_000, 6.0))
+        val recorder = RunRecorder("w", "Test", plans)
+        val engine = RunEngine(plans, recorder::mark)
+        engine.start()
+        engine.tick(3_150)
+        assertEquals(150L, engine.elapsedMs)
+        engine.pause()
+        engine.tick(2_000)
+        engine.resume()
+        engine.tick(11_000)
+        engine.tick(5_000)
+        assertEquals(15_000L, engine.elapsedMs)
+        val draft = recorder.snapshot(0, 21_150, engine.elapsedMs, RunOutcome.Completed)
+        assertEquals(listOf(5, 5, 5), draft.intervals.map { it.actualDurationSec })
+    }
+
+    @Test
+    fun skippingDoesNotAddTheUnusedPartOfAnIntervalToElapsedTime() {
+        val engine = running(plan(5_000, 5.0), plan(5_000, 4.0))
+        engine.tick(1_250)
+        engine.skip()
+        engine.tick(5_500)
+        assertEquals(6_250L, engine.elapsedMs)
+    }
+
+    @Test
+    fun skippingCountdownDoesNotRestartTheAlreadyRunningBelt() {
+        val engine = engine(plan(15_000, 5.0))
+        engine.start()
+        assertTrue(engine.skip().none { it is EngineCommand.StartBelt })
+        assertEquals(EngineState.Active(0, 15_000), engine.state)
+    }
+
+    @Test
+    fun aRemoteOverrideSurvivesAPauseUntilTheNextInterval() {
+        val engine = running(plan(5_000, 8.0), plan(5_000, 6.0))
+        engine.remoteSpeed(4.0)
+        engine.pause()
+        assertEquals(4.0, engine.resume().speed(), 0.001)
+        assertEquals(6.0, engine.tick(5_000).speed(), 0.001)
+    }
+
+    @Test
     fun startBeltThenCountsDownTogether() {
         val engine = engine(plan(15_000, 5.0), plan(20_000, 8.0))
         val started = engine.start()

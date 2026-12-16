@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,6 +44,9 @@ import com.threadmill.connect.run.RunUiState
 @Composable
 fun RunScreen(app: TreadmillApp, nav: NavHostController) {
     val state by app.runController.ui.collectAsStateWithLifecycle()
+    LaunchedEffect(state.phase) {
+        if (state.phase == RunPhase.Idle) nav.popBackStack()
+    }
     var confirmStop by remember { mutableStateOf(false) }
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -51,7 +55,7 @@ fun RunScreen(app: TreadmillApp, nav: NavHostController) {
     }
     BackHandler { nav.popBackStack() }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        Text(formatClock(state.totalRemainingMs), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+        Text(formatRemaining(state.totalRemainingMs), color = Paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
         Text(state.workoutName, color = Mist, modifier = Modifier.padding(bottom = 8.dp))
         val progress = intervalProgress(state)
         SegmentBar(state.intervals, state.index, progress)
@@ -64,11 +68,11 @@ fun RunScreen(app: TreadmillApp, nav: NavHostController) {
         state.message?.let { Text(it, color = Coral, modifier = Modifier.padding(bottom = 8.dp)) }
         Ring(
             label = when (state.phase) {
-                RunPhase.Countdown -> formatClock(state.countdownMs)
+                RunPhase.Countdown -> formatRemaining(state.countdownMs)
                 RunPhase.Paused -> "Paused"
                 RunPhase.Reconnecting -> "Link"
                 RunPhase.Preparing -> "…"
-                else -> formatClock(state.intervalRemainingMs)
+                else -> formatRemaining(state.intervalRemainingMs)
             },
             caption = state.stage?.label ?: "",
             fraction = if (state.phase == RunPhase.Countdown) state.countdownMs / 3000f else progress,
@@ -91,10 +95,7 @@ fun RunScreen(app: TreadmillApp, nav: NavHostController) {
         Spacer(Modifier.height(12.dp))
         ProfileChart(
             intervals = state.intervals,
-            progress = if (state.intervals.isEmpty()) null else {
-                val total = state.intervals.sumOf { it.durationMs }.toFloat().coerceAtLeast(1f)
-                (state.elapsedMs / total).coerceIn(0f, 1f)
-            },
+            progress = state.profileProgress,
             modifier = Modifier.weight(1f),
         )
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -111,6 +112,7 @@ fun RunScreen(app: TreadmillApp, nav: NavHostController) {
             Button(
                 onClick = { confirmStop = true },
                 modifier = Modifier.weight(1f),
+                enabled = state.active,
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Coral, contentColor = Ink),
             ) { Text("Stop") }
         }
@@ -119,7 +121,10 @@ fun RunScreen(app: TreadmillApp, nav: NavHostController) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
             title = { Text("Stop this run?") },
-            text = { Text("The belt will stop and the run will be saved.") },
+            text = {
+                val preparing = state.phase == RunPhase.Preparing
+                Text(if (preparing) "Cancel connecting to the treadmill?" else "The belt will stop and the run will be saved.")
+            },
             confirmButton = {
                 Button(onClick = {
                     confirmStop = false

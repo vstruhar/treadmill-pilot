@@ -19,8 +19,18 @@ class FtmsControlTest {
     fun clampsSpeedToTheSupportedRange() {
         val range = SpeedRange(minKmh = 1.0, maxKmh = 8.0, stepKmh = 0.1)
         val payload = FtmsControl.setTargetSpeed(30.0, range)
+        assertEquals(8.0, FtmsControl.targetSpeedKmh(30.0, range), 0.001)
         assertEquals(0x20, payload[1].toInt() and 0xFF)
         assertEquals(0x03, payload[2].toInt() and 0xFF)
+    }
+
+    @Test
+    fun effectiveTargetsMatchTheEncodedSpeed() {
+        val range = SpeedRange(1.0, 8.0, 0.1)
+        for (speed in listOf(0.5, 1.0, 4.123, 7.99, 8.0, 10.0)) {
+            val payload = FtmsControl.setTargetSpeed(speed, range)
+            assertEquals(u16(payload, 1) / 100.0, FtmsControl.targetSpeedKmh(speed, range), 0.001)
+        }
     }
 
     @Test

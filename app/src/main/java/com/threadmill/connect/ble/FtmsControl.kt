@@ -30,9 +30,15 @@ object FtmsControl {
 
     fun requestControl(): ByteArray = byteArrayOf(REQUEST_CONTROL.toByte())
 
-    fun setTargetSpeed(kmh: Double, range: SpeedRange? = null): ByteArray {
+    private fun targetSpeedUnits(kmh: Double, range: SpeedRange?): Int {
         val clamped = if (range != null) kmh.coerceIn(range.minKmh, range.maxKmh) else kmh
-        val units = (clamped * 100.0).roundToInt().coerceIn(0, 0xFFFF)
+        return (clamped * 100.0).roundToInt().coerceIn(0, 0xFFFF)
+    }
+
+    fun targetSpeedKmh(kmh: Double, range: SpeedRange?): Double = targetSpeedUnits(kmh, range) / 100.0
+
+    fun setTargetSpeed(kmh: Double, range: SpeedRange? = null): ByteArray {
+        val units = targetSpeedUnits(kmh, range)
         return byteArrayOf(
             SET_TARGET_SPEED.toByte(),
             (units and 0xFF).toByte(),

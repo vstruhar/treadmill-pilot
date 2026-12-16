@@ -40,6 +40,7 @@ import androidx.navigation.NavHostController
 import com.threadmill.connect.TreadmillApp
 import com.threadmill.connect.model.RunOutcome
 import com.threadmill.connect.model.RunSummary
+import com.threadmill.connect.model.totals
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -47,14 +48,12 @@ import kotlinx.coroutines.launch
 class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = (app as TreadmillApp).repository
     val runs = repository.observeRuns().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val totals = repository.observeTotals().stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        com.threadmill.connect.model.Totals(0, 0, 0.0),
-    )
 
-    fun delete(id: String) {
-        viewModelScope.launch { repository.deleteRun(id) }
+    fun delete(id: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.deleteRun(id)
+            onDone()
+        }
     }
 }
 
@@ -111,8 +110,8 @@ private fun RunRow(run: RunSummary, onClick: () -> Unit, onDelete: () -> Unit) {
 
 @Composable
 fun StatsScreen(nav: NavHostController, model: HistoryViewModel = viewModel()) {
-    val totals by model.totals.collectAsState()
     val runs by model.runs.collectAsState()
+    val totals = remember(runs) { runs.totals() }
     var pendingDelete by remember { mutableStateOf<String?>(null) }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp),
@@ -218,9 +217,8 @@ fun SummaryScreen(runId: String, nav: NavHostController, model: HistoryViewModel
         }
     }
     DeleteRunDialog(confirmDelete, onDismiss = { confirmDelete = false }) {
-        model.delete(runId)
         confirmDelete = false
-        nav.popBackStack()
+        model.delete(runId) { nav.popBackStack() }
     }
 }
 

@@ -126,6 +126,7 @@ class TreadmillLink(context: Context) : BleClient.Listener {
                 ready = false,
                 hasControlPoint = false,
                 identity = DeviceIdentity(advertisedName = device.name),
+                metrics = LiveMetrics(),
                 message = null,
             )
         }
