@@ -3,55 +3,72 @@ package com.threadmill.connect.ui
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -64,16 +81,14 @@ import com.threadmill.connect.ble.SpeedRange
 import com.threadmill.connect.model.Stage
 import com.threadmill.connect.model.Workout
 import com.threadmill.connect.model.WorkoutInterval
+import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.util.UUID
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 class EditorViewModel(app: Application, private val workoutId: String?) : AndroidViewModel(app) {
     private val treadmill = app as TreadmillApp
@@ -95,6 +110,7 @@ class EditorViewModel(app: Application, private val workoutId: String?) : Androi
     }
 
     fun rename(name: String) {
+        if (name.isNotBlank()) error = null
         state.value = state.value?.copy(name = name)
     }
 
@@ -203,51 +219,90 @@ fun EditorScreen(workoutId: String?, nav: NavHostController) {
     val range by model.range.collectAsState()
     var editing by remember { mutableStateOf<String?>(null) }
     val current = draft
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        BackButton(nav, "Back")
+    val listState = rememberLazyListState()
+    val reorder = rememberIntervalReorder(listState)
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BackButton(nav, "Back")
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = {
+                    model.save { nav.popBackStack() }
+                    if (model.error != null) scope.launch { listState.scrollToItem(0) }
+                },
+                enabled = current != null && reorder.draggedId == null,
+            ) {
+                Text("Save")
+            }
+        }
         if (current == null) {
             Text("Loading…", color = Mist)
             return
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                formatDuration(current.intervals.sumOf { it.durationSec }),
-                color = Paper,
-                fontSize = 28.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = { model.save { nav.popBackStack() } }) { Text("Save", color = Accent) }
-        }
-        OutlinedTextField(
-            value = current.name,
-            onValueChange = model::rename,
-            label = { Text("Name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        )
-        model.error?.let { Text(it, color = Coral, modifier = Modifier.padding(bottom = 8.dp)) }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(IntervalListSpacing)) {
-            items(current.intervals, key = { it.id }) { interval ->
-                IntervalRow(interval, onClick = { editing = interval.id }, onMove = { delta -> model.move(interval.id, delta) })
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(IntervalListSpacing),
+        ) {
+            item {
+                ScreenTitle(if (workoutId == null) "New workout" else "Edit workout", Modifier.padding(vertical = 8.dp))
+                OutlinedTextField(
+                    value = current.name,
+                    onValueChange = model::rename,
+                    label = { Text("Workout name") },
+                    shape = RoundedCornerShape(12.dp),
+                    isError = model.error != null,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+                model.error?.let { Text(it, color = Coral, modifier = Modifier.padding(bottom = 8.dp)) }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
+                    Text("Intervals", color = Paper, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(formatDuration(current.intervals.sumOf { it.durationSec }), color = Accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            itemsIndexed(reorder.preview(current.intervals), key = { _, interval -> interval.id }) { index, interval ->
+                IntervalRow(
+                    interval, index, current.intervals.size, reorder,
+                    onClick = { editing = interval.id },
+                    onMove = model::move,
+                )
             }
         }
-        Button(
-            onClick = model::add,
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Ink),
+        OutlinedButton(
+            enabled = reorder.draggedId == null,
+            onClick = {
+                model.add()
+                // The first list item contains the workout name and duration.
+                scope.launch { listState.animateScrollToItem(current.intervals.size + 1) }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp),
+            shape = RoundedCornerShape(16.dp),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null)
-            Text("Add Interval")
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(20.dp))
+            Text("Add interval")
         }
     }
     val selected = current?.intervals?.firstOrNull { it.id == editing }
     if (selected != null) {
-        ModalBottomSheet(onDismissRequest = { editing = null }, containerColor = CardInk) {
+        val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { editing = null },
+            containerColor = CardInk,
+            sheetState = sheet,
+        ) {
             IntervalSheet(
                 interval = selected,
                 range = range,
-                canDelete = current.intervals.size > 1,
+                index = current.intervals.indexOf(selected),
+                count = current.intervals.size,
+                onDone = {
+                    scope.launch {
+                        sheet.hide()
+                        if (!sheet.isVisible) editing = null
+                    }
+                },
                 onChange = model::update,
                 onDuplicate = { model.duplicate(selected.id) },
                 onDelete = {
@@ -261,45 +316,56 @@ fun EditorScreen(workoutId: String?, nav: NavHostController) {
 }
 
 @Composable
-private fun IntervalRow(interval: DraftInterval, onClick: () -> Unit, onMove: (Int) -> Unit) {
-    val offset = remember(interval.id) { mutableFloatStateOf(0f) }
-    val rowHeight = remember(interval.id) { mutableFloatStateOf(0f) }
-    val onMoveLatest = rememberUpdatedState(onMove)
-    val gapPx = with(LocalDensity.current) { IntervalListSpacing.toPx() }
+private fun LazyItemScope.IntervalRow(
+    interval: DraftInterval,
+    index: Int,
+    count: Int,
+    reorder: IntervalReorder,
+    onClick: () -> Unit,
+    onMove: (String, Int) -> Unit,
+) {
+    val dragging = reorder.draggedId == interval.id
     Row(
         Modifier
             .fillMaxWidth()
-            .zIndex(if (offset.floatValue != 0f) 1f else 0f)
-            .graphicsLayer { translationY = offset.floatValue }
-            .onSizeChanged { rowHeight.floatValue = it.height.toFloat() }
-            .clip(RoundedCornerShape(12.dp))
-            .background(CardInk)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp),
+            .zIndex(if (dragging) 1f else 0f)
+            .then(
+                if (dragging) Modifier.graphicsLayer { translationY = reorder.translation() }
+                else Modifier.animateItem(),
+            )
+            .panel(selected = dragging)
+            .clickable(onClickLabel = "Edit interval", onClick = onClick)
+            .semantics {
+                stateDescription = "Interval ${index + 1} of $count"
+                customActions = buildList {
+                    if (index > 0) add(CustomAccessibilityAction("Move earlier") {
+                        onMove(interval.id, -1)
+                        true
+                    })
+                    if (index < count - 1) add(CustomAccessibilityAction("Move later") {
+                        onMove(interval.id, 1)
+                        true
+                    })
+                }
+            }
+            .padding(start = 4.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Filled.DragHandle,
-            contentDescription = "Reorder",
-            tint = Mist,
-            modifier = Modifier
-                .pointerInput(interval.id) {
-                    detectReorderDrag(
-                        onDrag = { delta -> offset.floatValue += delta },
-                        onDragEnd = {
-                            val pitch = rowHeight.floatValue + gapPx
-                            val steps = if (pitch > 0f) (offset.floatValue / pitch).roundToInt() else 0
-                            offset.floatValue = 0f
-                            if (steps != 0) onMoveLatest.value(steps)
-                        },
-                        onDragCancel = { offset.floatValue = 0f },
-                    )
+        if (count > 1) {
+            Box(
+                Modifier.size(48.dp).reorderHandle(interval.id, reorder, onMove),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (dragging) {
+                    Text("${index + 1}", color = Accent, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Filled.DragHandle, contentDescription = "Reorder", tint = Mist)
                 }
-                .padding(8.dp),
-        )
-        Text(interval.stage.label, color = stageColor(interval.stage), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        Text(formatDuration(interval.durationSec), color = Paper, modifier = Modifier.padding(end = 12.dp))
-        Text(formatSpeed(interval.speedKmh), color = Paper, modifier = Modifier.padding(end = 8.dp))
+            }
+        } else {
+            Spacer(Modifier.size(12.dp))
+        }
+        IntervalValues(interval.stage, interval.durationSec, interval.speedKmh)
     }
 }
 
@@ -308,36 +374,76 @@ private fun IntervalRow(interval: DraftInterval, onClick: () -> Unit, onMove: (I
 private fun IntervalSheet(
     interval: DraftInterval,
     range: SpeedRange?,
-    canDelete: Boolean,
+    index: Int,
+    count: Int,
+    onDone: () -> Unit,
     onChange: (DraftInterval) -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
     onMove: (Int) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(interval.stage.label, color = Paper, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Stage.entries.forEach { stage ->
-                FilterChip(
-                    selected = interval.stage == stage,
-                    onClick = { onChange(interval.copy(stage = stage)) },
-                    label = { Text(stage.label) },
-                )
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Interval ${index + 1} of $count",
+                color = Paper, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f),
+            )
+            Button(onClick = onDone, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)) {
+                Text("Done")
             }
         }
-        Stepper("Time", formatDuration(interval.durationSec)) {
-            onChange(interval.copy(durationSec = (interval.durationSec + it * 5).coerceIn(5, 3 * 60 * 60)))
+        FlowRow(
+            Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = 2,
+        ) {
+            Stage.entries.forEach { stage ->
+                val selected = interval.stage == stage
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) stageColor(stage) else Ink)
+                        .selectable(selected, role = Role.RadioButton) { onChange(interval.copy(stage = stage)) }
+                        .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stage.label, color = if (selected) Ink else Paper, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                    if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = Ink, modifier = Modifier.size(18.dp))
+                }
+            }
         }
-        Stepper("Speed", formatSpeed(interval.speedKmh)) { delta ->
-            onChange(interval.copy(speedKmh = stepSpeed(interval.speedKmh, delta, range)))
+        Column(Modifier.background(Ink, RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Stepper("Time", formatDuration(interval.durationSec)) {
+                onChange(interval.copy(durationSec = (interval.durationSec + it * 5).coerceIn(5, 3 * 60 * 60)))
+            }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Stepper("Speed", formatSpeed(interval.speedKmh)) { delta ->
+                onChange(interval.copy(speedKmh = stepSpeed(interval.speedKmh, delta, range)))
+            }
+        }
+        if (count > 1) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onMove(-1) }, enabled = index > 0, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(20.dp))
+                    Text("Earlier")
+                }
+                OutlinedButton(onClick = { onMove(1) }, enabled = index < count - 1, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.padding(end = 4.dp).size(20.dp))
+                    Text("Later")
+                }
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onMove(-1) }, modifier = Modifier.weight(1f)) { Text("Earlier", color = Paper) }
-            OutlinedButton(onClick = { onMove(1) }, modifier = Modifier.weight(1f)) { Text("Later", color = Paper) }
-        }
-        OutlinedButton(onClick = onDuplicate, modifier = Modifier.fillMaxWidth()) { Text("Duplicate", color = Paper) }
-        if (canDelete) {
-            TextButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) { Text("Delete", color = Coral) }
+            TextButton(onClick = onDuplicate, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp), tint = Paper)
+                Text("Duplicate", color = Paper)
+            }
+            if (count > 1) {
+                TextButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(18.dp), tint = Coral)
+                    Text("Delete", color = Coral)
+                }
+            }
         }
     }
 }
@@ -346,9 +452,14 @@ private fun IntervalSheet(
 private fun Stepper(label: String, value: String, onStep: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Mist, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = { onStep(-1) }) { Text("−", color = Paper) }
-        Text(value, color = Paper, modifier = Modifier.padding(horizontal = 12.dp), fontWeight = FontWeight.SemiBold)
-        OutlinedButton(onClick = { onStep(1) }) { Text("+", color = Paper) }
+        val colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = CardInk, contentColor = Accent)
+        FilledTonalIconButton(onClick = { onStep(-1) }, colors = colors) {
+            Icon(Icons.Outlined.Remove, contentDescription = "Decrease $label")
+        }
+        Text(value, color = Paper, modifier = Modifier.widthIn(min = 98.dp), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold)
+        FilledTonalIconButton(onClick = { onStep(1) }, colors = colors) {
+            Icon(Icons.Filled.Add, contentDescription = "Increase $label")
+        }
     }
 }
 
@@ -363,54 +474,6 @@ internal fun List<DraftInterval>.reordered(id: String, delta: Int): List<DraftIn
     val next = toMutableList()
     next.add(to, next.removeAt(from))
     return next
-}
-
-// The handle claims the pointer on the initial pass. The list scroller only sees the
-// gesture afterwards, so a drag reorders instead of scrolling.
-private suspend fun PointerInputScope.detectReorderDrag(
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit,
-) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val slop = viewConfiguration.touchSlop
-        var pastSlop = false
-        var pending = 0f
-        try {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id }
-                if (change == null || change.changedToUpIgnoreConsumed() || (!pastSlop && change.isConsumed)) {
-                    if (pastSlop) {
-                        if (change != null) {
-                            val delta = change.positionChangeIgnoreConsumed().y
-                            if (delta != 0f) onDrag(delta)
-                            change.consume()
-                        }
-                        onDragEnd()
-                    }
-                    break
-                }
-                val delta = change.positionChangeIgnoreConsumed().y
-                if (!pastSlop) {
-                    pending += delta
-                    if (abs(pending) > slop) {
-                        pastSlop = true
-                        change.consume()
-                        onDrag(pending)
-                        pending = 0f
-                    }
-                } else {
-                    change.consume()
-                    if (delta != 0f) onDrag(delta)
-                }
-            }
-        } catch (cancelled: CancellationException) {
-            if (pastSlop) onDragCancel()
-            throw cancelled
-        }
-    }
 }
 
 private fun stepSpeed(current: Double, direction: Int, range: SpeedRange?): Double {

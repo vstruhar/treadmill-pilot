@@ -16,12 +16,14 @@ captures/
 .cxx/
 .externalNativeBuild/
 *.apk
+*.apk.idsig
 *.aab
 *.xapk
 
 # Signing keys
 *.jks
 *.keystore
+.signing/
 
 # OS files
 .DS_Store

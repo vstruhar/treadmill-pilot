@@ -1,12 +1,16 @@
 package com.threadmill.connect.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 val Ink = Color(0xFF101418)
 val CardInk = Color(0xFF1B222C)
@@ -42,14 +46,37 @@ fun stageColor(stage: com.threadmill.connect.model.Stage): Color = when (stage) 
     com.threadmill.connect.model.Stage.CoolDown -> Mist
 }
 
+private val PilotType = Typography(
+    headlineLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.7).sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.35).sp),
+    titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp),
+    bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 22.sp, fontFeatureSettings = "tnum"),
+    bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 20.sp),
+    labelLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+    labelMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.15.sp),
+)
+
 @Composable
 fun TreadmillTheme(content: @Composable () -> Unit) {
     MaterialTheme(
+        typography = PilotType,
         colorScheme = darkColorScheme(
             background = Ink,
             surface = Ink,
             primary = Accent,
-            onPrimary = Color(0xFF172000),
+            onPrimary = Ink,
+            primaryContainer = Accent.copy(alpha = 0.14f),
+            onPrimaryContainer = Accent,
+            secondary = Accent,
+            secondaryContainer = Accent,
+            onSecondaryContainer = Ink,
+            surfaceContainer = CardInk,
+            surfaceContainerHigh = CardInk,
+            onSurfaceVariant = Mist,
+            outline = Mist.copy(alpha = 0.72f),
+            outlineVariant = Paper.copy(alpha = 0.1f),
+            error = Coral,
+            onError = Ink,
             onBackground = Paper,
             onSurface = Paper,
         ),

@@ -9,22 +9,35 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -38,11 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -116,7 +128,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 @Composable
-fun SettingsScreen(nav: NavHostController, model: SettingsViewModel = viewModel()) {
+fun SettingsScreen(nav: NavHostController, contentPadding: PaddingValues, model: SettingsViewModel = viewModel()) {
     val settings by model.settings.collectAsState()
     val run by (LocalContext.current.applicationContext as TreadmillApp).runController.ui.collectAsState()
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -126,14 +138,16 @@ fun SettingsScreen(nav: NavHostController, model: SettingsViewModel = viewModel(
         if (uri != null) model.restore(uri)
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(contentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BackButton(nav, "Workouts")
-        Text("Settings", color = Paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardInk).padding(16.dp)) {
-            Text("Treadmill", color = Mist, fontSize = 13.sp)
-            Text(settings.treadmillName ?: "None saved", color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+        ScreenTitle("Settings", Modifier.padding(bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().panel().padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Outlined.Bluetooth, contentDescription = null, tint = Mist, modifier = Modifier.size(18.dp))
+                Text("Treadmill", color = Mist, fontSize = 14.sp)
+            }
+            Text(settings.treadmillName ?: "No treadmill selected", color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
             settings.treadmillAddress?.let {
                 Text(it, color = Mist, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
             }
@@ -149,20 +163,25 @@ fun SettingsScreen(nav: NavHostController, model: SettingsViewModel = viewModel(
         }
         AccentPicker(settings.accent, model::setAccent)
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardInk).padding(16.dp),
+            Modifier.fillMaxWidth().panel().toggleable(settings.voiceEnabled, role = Role.Switch, onValueChange = model::setVoice).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(if (settings.voiceEnabled) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff, contentDescription = null, tint = Mist, modifier = Modifier.padding(end = 12.dp).size(20.dp))
             Column(Modifier.weight(1f)) {
                 Text("Spoken cues", color = Paper, fontWeight = FontWeight.SemiBold)
                 Text("Beeps still play.", color = Mist, fontSize = 13.sp)
             }
-            Switch(checked = settings.voiceEnabled, onCheckedChange = model::setVoice)
+            Switch(checked = settings.voiceEnabled, onCheckedChange = null)
         }
-        OutlinedButton(onClick = { export.launch("treadmill-backup.json") }, modifier = Modifier.fillMaxWidth()) {
-            Text("Backup", color = Paper)
-        }
-        OutlinedButton(onClick = { restore.launch(arrayOf("application/json", "text/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("Restore", color = Paper)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { export.launch("treadmill-backup.json") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+                Icon(Icons.Outlined.FileDownload, contentDescription = null, tint = Paper, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+                Text("Back up", color = Paper)
+            }
+            OutlinedButton(onClick = { restore.launch(arrayOf("application/json", "text/*", "*/*")) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {
+                Icon(Icons.Outlined.FileUpload, contentDescription = null, tint = Paper, modifier = Modifier.padding(end = 6.dp).size(18.dp))
+                Text("Restore", color = Paper)
+            }
         }
         model.notice?.let { Text(it, color = Accent) }
     }
@@ -180,13 +199,14 @@ fun TreadmillPickerScreen(nav: NavHostController, model: SettingsViewModel = vie
     val others = link.devices.filterNot { it.likely }.take(40)
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            BackButton(nav, "Settings")
-            Text("Choose treadmill", color = Paper, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
+            BackButton(nav, if (nav.previousBackStackEntry?.destination?.route == "settings") "Settings" else "Workouts")
+            ScreenTitle("Choose treadmill")
             Text(
                 if (link.scanning) "Looking nearby." else "Scan finished.",
                 color = Mist,
                 modifier = Modifier.padding(bottom = 8.dp),
             )
+            if (link.scanning) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), trackColor = CardInk)
             link.message?.let { Text(it, color = Coral, modifier = Modifier.padding(bottom = 8.dp)) }
         }
         if (likely.isNotEmpty()) {
@@ -220,27 +240,33 @@ fun TreadmillPickerScreen(nav: NavHostController, model: SettingsViewModel = vie
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AccentPicker(selectedName: String, onSelect: (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardInk).padding(16.dp)) {
+    Column(Modifier.fillMaxWidth().panel().padding(16.dp)) {
         Text("Accent color", color = Paper, fontWeight = FontWeight.SemiBold)
-        Text("Buttons, tabs, and charts use this color.", color = Mist, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AccentChoice.entries.forEach { choice ->
-                val selected = choice.name == selectedName
-                Box(
-                    Modifier
-                        .padding(vertical = 4.dp)
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable { onSelect(choice.name) }
-                        .semantics {
-                            contentDescription = choice.label
-                            role = Role.Button
-                        }
-                        .border(3.dp, if (selected) Paper else CardInk, CircleShape)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(choice.color),
-                )
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            val perRow = if (maxWidth < 48.dp * AccentChoice.entries.size) 3 else AccentChoice.entries.size
+            FlowRow(
+                Modifier.fillMaxWidth().selectableGroup(),
+                maxItemsInEachRow = perRow,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                AccentChoice.entries.forEach { choice ->
+                    val selected = choice.name == selectedName
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .selectable(selected, role = Role.RadioButton) { onSelect(choice.name) }
+                            .semantics { contentDescription = choice.label }
+                            .padding(2.dp)
+                            .border(2.dp, if (selected) choice.color else CardInk, CircleShape)
+                            .padding(5.dp)
+                            .background(choice.color, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = Ink, modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
     }
@@ -248,10 +274,14 @@ private fun AccentPicker(selectedName: String, onSelect: (String) -> Unit) {
 
 @Composable
 private fun DeviceRow(device: SeenDevice, selected: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CardInk).clickable(onClick = onClick).padding(16.dp),
+    Row(
+        Modifier.fillMaxWidth().panel(selected).clickable(onClick = onClick).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(device.label, color = if (selected) Accent else Paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-        Text("${device.address} · ${device.rssi} dBm", color = Mist, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        Column(Modifier.weight(1f)) {
+            Text(device.label, color = if (selected) Accent else Paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+            Text("${device.address} · ${device.rssi} dBm", color = Mist, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        }
+        if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = Accent)
     }
 }
