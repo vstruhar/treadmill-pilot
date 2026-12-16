@@ -40,6 +40,7 @@ class AppRepository(private val database: AppDatabase) {
                 outcome = RunOutcome.valueOf(row.outcome),
                 durationSec = row.durationSec,
                 distanceMeters = row.distanceMeters,
+                maxSpeedKmh = row.maxSpeedKmh,
             )
         }
     }

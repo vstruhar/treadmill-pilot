@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -107,6 +109,34 @@ internal fun Metric(icon: ImageVector, value: String, description: String? = nul
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, contentDescription = description, tint = Mist, modifier = Modifier.size(17.dp))
         Text(value, color = Paper, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MetricRow(content: @Composable () -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 3,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+internal fun MetricValue(label: String, value: String) {
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, color = Mist, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+            Text(value, color = Paper, style = MaterialTheme.typography.titleMedium)
+        }
+    } else {
+        Column(Modifier.padding(end = 4.dp)) {
+            Text(label, color = Mist, style = MaterialTheme.typography.labelMedium)
+            Text(value, color = Paper, style = MaterialTheme.typography.titleMedium)
+        }
     }
 }
 

@@ -12,6 +12,7 @@ data class AppSettings(
     val treadmillAddress: String? = null,
     val treadmillName: String? = null,
     val voiceEnabled: Boolean = true,
+    val boostVolume: Boolean = false,
     val accent: String = "Lime",
 )
 
@@ -25,6 +26,7 @@ class SettingsStore(context: Context) {
             treadmillAddress = prefs[ADDRESS],
             treadmillName = prefs[NAME],
             voiceEnabled = prefs[VOICE] ?: true,
+            boostVolume = prefs[BOOST_VOLUME] ?: false,
             accent = prefs[ACCENT] ?: "Lime",
         )
     }
@@ -40,6 +42,10 @@ class SettingsStore(context: Context) {
         store.edit { prefs -> prefs[VOICE] = enabled }
     }
 
+    suspend fun setBoostVolume(enabled: Boolean) {
+        store.edit { prefs -> prefs[BOOST_VOLUME] = enabled }
+    }
+
     suspend fun setAccent(name: String) {
         store.edit { prefs -> prefs[ACCENT] = name }
     }
@@ -48,6 +54,7 @@ class SettingsStore(context: Context) {
         val ADDRESS = stringPreferencesKey("treadmill_address")
         val NAME = stringPreferencesKey("treadmill_name")
         val VOICE = booleanPreferencesKey("voice")
+        val BOOST_VOLUME = booleanPreferencesKey("boost_volume")
         val ACCENT = stringPreferencesKey("accent")
     }
 }

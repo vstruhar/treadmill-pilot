@@ -1,13 +1,8 @@
 package com.threadmill.connect.ui
 
-import com.threadmill.connect.model.RunSummary
-import com.threadmill.connect.model.WeekDistance
-import java.time.DayOfWeek
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 fun formatClock(ms: Long): String = clockSeconds(ms.coerceAtLeast(0L) / 1000L)
@@ -36,17 +31,4 @@ fun formatDistance(meters: Double): String = if (meters >= 1000.0) {
 fun formatWhen(epochMs: Long): String {
     val date = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault())
     return date.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.US))
-}
-
-fun weeklyDistance(runs: List<RunSummary>, today: LocalDate = LocalDate.now()): List<WeekDistance> {
-    val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).minusWeeks(11)
-    return (0 until 12).map { offset ->
-        val week = start.plusWeeks(offset.toLong())
-        val next = week.plusWeeks(1)
-        val distance = runs.filter { run ->
-            val day = Instant.ofEpochMilli(run.startedAt).atZone(ZoneId.systemDefault()).toLocalDate()
-            !day.isBefore(week) && day.isBefore(next)
-        }.sumOf { it.distanceMeters }
-        WeekDistance(week.toEpochDay(), distance)
-    }
 }

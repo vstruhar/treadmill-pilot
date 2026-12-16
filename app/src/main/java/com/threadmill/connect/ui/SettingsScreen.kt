@@ -28,6 +28,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Check
@@ -76,6 +77,10 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     val link = treadmill.link.state
     var notice by mutableStateOf<String?>(null)
         private set
+
+    fun setBoostVolume(enabled: Boolean) {
+        viewModelScope.launch { treadmill.settings.setBoostVolume(enabled) }
+    }
 
     fun setVoice(enabled: Boolean) {
         viewModelScope.launch { treadmill.settings.setVoiceEnabled(enabled) }
@@ -172,6 +177,17 @@ fun SettingsScreen(nav: NavHostController, contentPadding: PaddingValues, model:
                 Text("Beeps still play.", color = Mist, fontSize = 13.sp)
             }
             Switch(checked = settings.voiceEnabled, onCheckedChange = null)
+        }
+        Row(
+            Modifier.fillMaxWidth().panel().toggleable(settings.boostVolume, role = Role.Switch, onValueChange = model::setBoostVolume).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Mist, modifier = Modifier.padding(end = 12.dp).size(20.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Raise media volume", color = Paper, fontWeight = FontWeight.SemiBold)
+                Text("If below 50%, raise it when the run starts and restore it when the run ends.", color = Mist, fontSize = 13.sp)
+            }
+            Switch(checked = settings.boostVolume, onCheckedChange = null)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { export.launch("treadmill-backup.json") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(8.dp)) {

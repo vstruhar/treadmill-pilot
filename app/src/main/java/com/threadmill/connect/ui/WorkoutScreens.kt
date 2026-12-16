@@ -3,8 +3,6 @@ package com.threadmill.connect.ui
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -142,34 +140,13 @@ private fun WorkoutCard(workout: Workout, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorkoutMetrics(workout: Workout) {
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        maxItemsInEachRow = if (LocalDensity.current.fontScale > 1.3f) 1 else 3,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        WorkoutMetric("Duration", formatDuration(workout.durationSec))
-        WorkoutMetric("Intervals", workout.intervals.size.toString())
+    MetricRow {
+        MetricValue("Duration", formatDuration(workout.durationSec))
+        MetricValue("Intervals", workout.intervals.size.toString())
         workout.intervals.maxOfOrNull { it.speedKmh }?.let {
-            WorkoutMetric("Top speed", formatSpeed(it))
-        }
-    }
-}
-
-@Composable
-private fun WorkoutMetric(label: String, value: String) {
-    if (LocalDensity.current.fontScale > 1.3f) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, color = Mist, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Text(value, color = Paper, style = MaterialTheme.typography.titleMedium)
-        }
-    } else {
-        Column(Modifier.padding(end = 4.dp)) {
-            Text(label, color = Mist, style = MaterialTheme.typography.labelMedium)
-            Text(value, color = Paper, style = MaterialTheme.typography.titleMedium)
+            MetricValue("Top speed", formatSpeed(it))
         }
     }
 }

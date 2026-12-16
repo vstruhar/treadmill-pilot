@@ -1,8 +1,20 @@
+<img src="docs/app-icon.png" width="96" height="96" alt="TreadmillPilot app icon">
+
 # TreadmillPilot
 
 TreadmillPilot is an open-source Android interval trainer that drives a Bluetooth treadmill for you. Build a Workout from timed Intervals (Warm up, Training, Recover, Cool down), press Start, and the app sets the belt speed for each Interval. It announces each change before it happens and records every Run.
 
 Tested on the **Ring RX135** treadmill. It should work with any treadmill that exposes the standard Bluetooth Fitness Machine Service with a writable control point.
+
+## Screenshots
+
+These screenshots show sample workouts and runs. Select an image to see it at full size.
+
+| Workouts | Workout details | Interval editor |
+| :---: | :---: | :---: |
+| [![Workout library with speed profiles](docs/screenshots/workouts.png)](docs/screenshots/workouts.png) | [![Morning intervals with planned times and speeds](docs/screenshots/workout.png)](docs/screenshots/workout.png) | [![Editing the stages of an interval workout](docs/screenshots/editor.png)](docs/screenshots/editor.png) |
+| **History** | **Run summary** | **Stats** |
+| [![Saved runs with duration and distance](docs/screenshots/history.png)](docs/screenshots/history.png) | [![Recorded speed chart and interval results](docs/screenshots/summary.png)](docs/screenshots/summary.png) | [![Weekly distance, run averages and personal bests](docs/screenshots/stats.png)](docs/screenshots/stats.png) |
 
 ## Features
 
@@ -14,7 +26,7 @@ Tested on the **Ring RX135** treadmill. It should work with any treadmill that e
 - **Remote override**: if you change speed with the treadmill remote, that speed holds until the next Interval.
 - **Reconnects**: if Bluetooth drops, the timer pauses, the app says "Connection lost", reconnects, and continues.
 - **Keeps running in the background**: a foreground service with a notification keeps the run, sound, and Bluetooth going with the screen locked.
-- **History and Stats**: every Run is saved with duration, distance, average and maximum speed, energy (if the treadmill sends it), a speed chart, and per-Interval results. Stats shows totals and a 12-week distance chart. Runs can be deleted.
+- **History and Stats**: every Run is saved with duration, distance, average and maximum speed, energy (if the treadmill sends it), a speed chart, and per-Interval results. Delete runs from History or a run summary. Stats shows all-time totals, active days, averages and personal bests. Tap or drag across the 12-week chart to see distance and run count for each week.
 - **Backup and restore**: one JSON file through the Android file picker. Restore merges and skips records that already exist.
 - **Accent color**: choose the app's accent color in Settings.
 

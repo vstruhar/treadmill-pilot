@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Route
@@ -45,7 +44,6 @@ import androidx.navigation.NavHostController
 import com.threadmill.connect.TreadmillApp
 import com.threadmill.connect.model.RunOutcome
 import com.threadmill.connect.model.RunSummary
-import com.threadmill.connect.model.totals
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -110,57 +108,6 @@ private fun RunRow(run: RunSummary, onClick: () -> Unit, onDelete: () -> Unit) {
         IconButton(onClick = onDelete) {
             Icon(Icons.Outlined.Delete, contentDescription = "Delete run", tint = Mist, modifier = Modifier.size(20.dp))
         }
-    }
-}
-
-@Composable
-fun StatsScreen(nav: NavHostController, contentPadding: PaddingValues, model: HistoryViewModel = viewModel()) {
-    val runs by model.runs.collectAsState()
-    val totals = remember(runs) { runs.totals() }
-    var pendingDelete by remember { mutableStateOf<String?>(null) }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            ScreenTitle("Stats", Modifier.padding(bottom = 6.dp))
-        }
-        if (runs.isEmpty()) {
-            item { EmptyState(Icons.Outlined.BarChart, "No stats yet", "Finish a run to see your totals.") }
-            return@LazyColumn
-        }
-        item {
-            Column(Modifier.fillMaxWidth().panel().padding(16.dp)) {
-                Text("Total distance", color = Mist, fontSize = 14.sp)
-                Text(formatDistance(totals.distanceMeters), color = Accent, style = MaterialTheme.typography.headlineLarge)
-                Text("${totals.runs} ${if (totals.runs == 1) "run" else "runs"} · ${formatDuration(totals.durationSec)} total time", color = Paper)
-            }
-        }
-        item {
-            val weeks = remember(runs) { weeklyDistance(runs) }
-            Column(Modifier.fillMaxWidth().panel().padding(16.dp)) {
-                Text("Weekly distance", color = Paper, fontWeight = FontWeight.SemiBold)
-                Text("Last 12 weeks", color = Mist, fontSize = 13.sp)
-                WeekChart(weeks, Modifier.padding(vertical = 12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("11 weeks ago", color = Mist, fontSize = 12.sp)
-                    Text("This week · ${formatDistance(weeks.last().distanceMeters)}", color = Accent, fontSize = 12.sp)
-                }
-            }
-        }
-        item { Text("Runs", color = Paper, fontWeight = FontWeight.SemiBold, fontSize = 18.sp) }
-        items(runs, key = { it.id }) { run ->
-            RunRow(
-                run,
-                onClick = { nav.navigate("summary/${run.id}") },
-                onDelete = { pendingDelete = run.id },
-            )
-        }
-    }
-    DeleteRunDialog(pendingDelete != null, onDismiss = { pendingDelete = null }) {
-        pendingDelete?.let(model::delete)
-        pendingDelete = null
     }
 }
 

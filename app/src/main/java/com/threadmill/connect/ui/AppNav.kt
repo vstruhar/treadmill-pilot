@@ -131,7 +131,7 @@ fun AppNav(app: TreadmillApp) {
             ) {
                 composable("workouts") { WorkoutsScreen(nav, tabInsets, runActive = run.active) }
                 composable("history") { HistoryScreen(nav, tabInsets) }
-                composable("stats") { StatsScreen(nav, tabInsets) }
+                composable("stats") { StatsScreen(tabInsets) }
                 composable("settings") { SettingsScreen(nav, tabInsets) }
                 composable("pair") { TreadmillPickerScreen(nav) }
                 composable("workout/{id}") { entry ->

@@ -85,6 +85,7 @@ data class RunSummary(
     val outcome: RunOutcome,
     val durationSec: Int,
     val distanceMeters: Double,
+    val maxSpeedKmh: Double,
 )
 
 data class RunDetail(
@@ -113,9 +114,4 @@ fun List<RunSummary>.totals() = Totals(
     runs = size,
     durationSec = sumOf { it.durationSec.toLong() },
     distanceMeters = sumOf { it.distanceMeters },
-)
-
-data class WeekDistance(
-    val weekStartEpochDay: Long,
-    val distanceMeters: Double,
 )

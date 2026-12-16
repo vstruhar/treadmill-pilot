@@ -48,6 +48,7 @@ class RunController(
     private var phase = RunPhase.Idle
     private var message: String? = null
     private var voice = true
+    private var boostVolume = false
     private var controlled = false
     private var saved = false
     private var savedRunId: String? = null
@@ -96,6 +97,7 @@ class RunController(
                 publish()
                 return@launch
             }
+            boostVolume = remembered.boostVolume
             targetAddress = address
             startService()
             if (link.isReady && link.connectedAddress == address) onReady() else link.connect(address, remembered.treadmillName)
@@ -290,6 +292,7 @@ class RunController(
         val engine = RunEngine(plans, recorder::mark)
         this.engine = engine
         startedAt = System.currentTimeMillis()
+        cues.beginRun(boostVolume)
         dispatch(engine.start())
         phase = RunPhase.Countdown
         startTicking()
@@ -472,6 +475,7 @@ class RunController(
     private fun finish(outcome: RunOutcome) {
         if (saved) return
         saved = true
+        cues.endRun(waitForSpeech = outcome == RunOutcome.Completed && voice)
         stopTicking()
         handler.removeCallbacks(reconnect)
         val draft = recorder?.snapshot(
